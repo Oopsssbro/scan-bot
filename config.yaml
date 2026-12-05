@@ -1,0 +1,836 @@
+telegram:
+  chat_id: YOUR_TELEGRAM_CHAT_ID
+  # bot token from env TELEGRAM_BOT_TOKEN
+  panel_enabled: true        # 无CA运维日志刷新固定「运维面板」（editMessageText）
+  panel_max_lines: 12        # 面板内保留最近 N 轮（最新展开，更早放 expandable）
+  panel_pin: true            # 尝试置顶面板；无权限则忽略，仍靠 message_id 刷新
+  panel_state_path: state/tg_ops_panel.json
+  # 兼容旧键（panel_enabled 优先）：
+  fold_status: true
+  fold_coalesce: true
+  fold_max_lines: 12
+
+# Optional: POST candidate JSON to Susie when set (env SUSIE_WEBHOOK_URL overrides)
+susie_webhook_url: https://example.com/your-webhook
+
+scan:
+  interval_seconds: 300
+  heartbeat_hours: 6
+  round_summary: true   # 每轮扫完推一条【扫完】摘要到 Telegram（开启时 heartbeat 关闭）
+  dedupe_hours: 24
+  request_timeout: 10   # 2026-11-01 evolve72h: 20→10s/请求
+  sleep_between_requests: 0.35
+  max_candidates_per_round: 80   # 40→80（热榜轨上线；热榜源优先占 hotlist.max_candidates 个名额）
+  round_timeout_seconds: 240   # 2026-11-01 evolve72h: 270→240s(~4min)；到点跳过低优先级轨并记「本轮部分超时」
+  suspend_gap_seconds: 240     # 2026-10-28：两次检查间墙钟跳 >240s 视为 box 休眠 → 提前结束本轮、剩余候选顺延
+  # 2026-11-04 missfix（Kyxos 批准，$Impeach 漏扫）：候选按源轮转交错，GT 1h/5m 热度在前；
+  # 名额(80)外的尾巴顺延下一轮（carry 源）；hotlist.max_candidates 不再使用
+  source_priority: [gt_trend_1h, gt_trend_5m, carry, gt_trend_6h, gt_h24_volume_usd_desc, gt_h24_tx_count_desc,
+                    gt_trend_24h, gt_new, dex_boost_latest, dex_profiles, dex_boost_top]
+  neg_cache_bypass_sources: [gt_trend_1h, gt_trend_5m]   # 这些热度源里的 CA 不吃软负缓存，每轮都查
+
+solana_rpc: "https://api.mainnet-beta.solana.com"
+
+# Quote / stable mints to ignore as base token
+ignore_mints:
+  - So11111111111111111111111111111111111111112  # WSOL
+  - EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v  # USDC
+  - Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB  # USDT
+  - USD1ttGY1N17NEE4gmcy4qG85afoxsUeAkNnLX5Cpump
+
+exclude_symbols_substr:
+  - test
+  - rug
+  - honeypot
+
+public:
+  rugcheck_critical_block: true
+  aggressive_score_max: 40
+  steady_score_max: 25
+
+aggressive:
+  age_hours_min: 0.5
+  age_hours_max: 5
+  mc_min: 50000
+  mc_max: 450000
+  liq_min: 25000
+  vol_1h_min: 50000
+  vol_5m_min: 10000
+  buys_5m_min: 25
+  buys_sells_min: 1.15
+  buys_sells_max: 5.0
+  vol1h_liq_max: 10
+  holders_min: 200
+  holders_required: true
+  lp_locked_min: 90
+  # 2026-11-16 72h（Susie）：池龄 <2h 须同时满足 持有人较上次观察仍在增 且 5m买压≥卖压。
+  # 最低币龄仍 0.5h，窗口仍 2h（不改成 2h 最低龄，也不延长到 4h）。
+  # 首次见到即使已有买压也不推（没有上次持有人观察）→ near_miss confirm_pending。
+  # 第二次放量不再单独放行（confirm_vol_burst_mult 仅留作观测，不当通过条件）。
+  # 买压用 5m buys/sells（1h 买卖比已被激进硬规则 buys_sells_min=1.15 覆盖，短窗另看 5m）。
+  confirm_under_hours: 2
+  confirm_vol_burst_mult: 1.5
+  confirm_keep_hours: 6
+  confirm_state_file: state/aggressive_confirm.json
+
+steady:
+  age_hours_min: 2
+  age_hours_max: 18
+  mc_min: 200000
+  mc_max: 1200000
+  liq_min: 90000
+  vol_1h_min: 120000
+  vol_5m_alive: 8000
+  txns_1h_min: 200
+  buys_sells_min: 1.2
+  buys_sells_max: 5.0
+  vol1h_liq_max: 8
+  holders_min: 500
+  holders_required: true
+  top10_max_pct: 22
+  lp_locked_min: 95
+
+# 聪明钱加分项：零 AI、零付费；只在已过硬门槛的推送里加一行，不单独触发推送、不放宽门槛
+smart:
+  enabled: false        # 2026-11-04 Kyxos 叫停聪明钱
+  sample_per_round: 6        # 每轮最多采样几个新币的早期买家（每币只采一次）
+  sample_max_age_h: 6        # 只采样年龄 < 6h 的币（含未过初筛的）
+  sample_min_vol_1h: 10000   # 1h 成交 ≥ $10k 才采样
+  min_buy_usd: 100           # 单地址买入合计 ≥ $100 才记录
+  bot_max_trades: 15         # 300 笔样本里交易 > 15 笔视为 bot，剔除
+  max_tracked_mints: 3000    # early_buyers.json 上限
+  prune_days: 7              # 采样 7 天后仍未跑出的币删除
+  eval_interval_h: 24        # 赢家/输家评估周期
+  winner_mc: 1000000         # 峰值 MC ≥ $1M 算赢家
+  loser_min_age_days: 2      # 输家年龄门槛（数据较新，从 3 降到 2）
+  loser_mc_ratio: 0.2        # last_mc < first_mc * 此比例 → 输家
+  loser_mc_abs: 10000        # last_mc < $10k → 输家
+  loser_peak_dump_ratio: 0.2 # last_mc < peak_mc * 此比例 → 从峰值砸盘算输家
+  loser_peak_max: 100000     # 年龄够且 peak_mc 从未超过此值（远低于赢家门槛）→ 从未起飞算输家
+  min_hits: 2                # 命中 ≥2 个赢家 且 score>0 才算聪明钱（hits=1 不晋升）
+  wallet_expire_days: 30     # 30 天无命中移除
+  min_smart_clusters: 2      # 推送加分主门槛：≥N 个不同 winners 簇（同波钱包只算 1 簇）
+  min_smart_buyers: 2        # 次要门槛：同时 ≥N 个聪明钱地址
+  gt_budget_per_round: 8     # 每轮 GeckoTerminal trades 请求上限（推送标记优先，余量给采样）
+  gt_sleep_s: 6.0            # 4→6：热榜上线后 GT 更挤
+  gt_retry: 1                # 429/超时退避后重试 1 次
+  gt_retry_backoff_s: 12
+  trades_cache_s: 60
+
+# 爆火名旁路：市值已超主轨窗口、同名多 mint 扎堆 → 仅 Telegram 提醒，不推 Susie、不放宽激进/稳健
+viral:
+  enabled: true
+  mc_min: 350000           # PHP级热度：先流量后MC，低于稳健上限可重叠提醒
+  mc_max: 80000000
+  age_hours_max: 168       # 18→168（Kyxos 批准：再热名也要能捞）
+  vol_1h_min: 100000
+  liq_min: 40000
+  min_same_symbol_peers: 3  # 试行 2026-11-11：2→3（72h 评审，2-peer LASTTRUCK/MAYA 均归零）；挡掉的 peers=2 记 near_miss 待复核
+  single_peer_mc_min: 2000000 # 同名不足 min_peers 时，MC ≥ $2M 允许单 mint 提醒
+  peer_window_hours: 6
+  max_pushes_per_round: 2
+
+# 二段旁路：热榜里已回撤、流动性还在、权限干净 → TG+Susie；不放宽主轨
+second:
+  enabled: true
+  age_hours_min: 6          # 过了初段冲高窗口
+  age_hours_max: 72
+  mc_min: 80000
+  mc_max: 2500000
+  liq_min: 40000
+  vol_1h_min: 30000
+  # 回撤：相对 6h 或 24h 已明显下跌（DexScreener priceChange %）
+  pullback_h6_max: -20      # chg_h6 <= -20 算回撤（二选一满足即可）
+  pullback_h24_max: -30     # 或 chg_h24 <= -30
+  # 避免仍在自由落体
+  freefall_h1_min: -18      # chg_h1 若存在则须 > -18（跌太狠先不接）
+  buys_sells_min: 0.75
+  buys_sells_max: 2.8
+  vol1h_liq_max: 12
+  holders_min: 150
+  holders_required: false   # 有则检查；缺不拦死（RugCheck 偶发空）
+  lp_locked_min: 80         # 可读时要求；不可读 ALLOW（比稳健松一档）
+  score_max: 35             # RugCheck normalised；Critical 仍一票否决
+  max_pushes_per_round: 2
+
+# 【热榜】轨（Kyxos 2026-10-22 批准）：存量热度盘 + 持续发酵/二段信号；不追超低市值刚发盘。
+# 数据源全免费：Dex boosts top/latest + profiles latest，GT trending 1h/6h/24h，GT 存量池按 24h 成交额/笔数。
+# fomo 无公开 JSON 接口（fomo.family 只返回网页）→ 不接。
+# 否决：mint/freeze 权限、rugged、RugCheck Critical、RC score>score_max、hardgate 五条（vol_liq 除外：本轨只作过热警告）。
+hotlist:
+  enabled: true
+  age_hours_min: 6
+  age_hours_max: 504        # 14→21 天（2026-11-13 72h 试行；只动热榜上限，硬门槛不松）
+  mc_min: 80000
+  mc_max: 5000000
+  liq_min: 20000
+  vol_1h_min: 10000
+  score_max: 35             # RugCheck normalised 上限（同二段）
+  hardgate_skip_rules: [vol_liq]   # 仅本轨：量池比不否决，改为过热警告
+  hardgate_overrides:       # 2026-11-04 Kyxos 亲口恢复 50（仅热榜轨）；其他轨 hardgate.insiders.max 仍 0
+    insiders_max: 50        # RugCheck graphInsidersDetected ≤50 放行（仅热榜轨）
+  overheat_vol_liq: 15      # v1h/Liq > 15 → ⚠️过热（扣分不否决）
+  require_signal: true      # 必须有「发酵」或「二段」信号
+  ferment_accel_min: 1.3    # 发酵：h6 或 h24 涨 且 v1h ≥ 1.3×(v6h/6)
+  second_accel_min: 1.5     # 二段：h6/h24 回撤 ≤ pullback_pct 且 h1>0 且 v1h ≥ 1.5×(v6h/6)
+  pullback_pct: -20
+  max_pushes_per_round: 2
+  dedupe_hours: 24          # 币龄 ≤72h：同 CA 24h 内不重复推（≥24h 后再热可复推）
+  dedupe_hours_old: 72      # 2026-12-01 Kyxos：币龄 >72h 去重再拉到 72h（11-28 为 48h；不是改全局 scan.dedupe_hours）
+  dedupe_old_age_hours: 72  # 分档阈值（池龄/币龄）；未超过仍用 dedupe_hours=24
+  max_candidates: 50        # 每轮候选里热榜源最多占的名额（总上限 scan.max_candidates_per_round）
+  zero_push_note: true       # 自我进化：当日热榜 push=0 且 veto 多 →【扫完】加一行说明
+  zero_push_min_veto: 3
+  gt_sleep_s: 2.0
+  gt_every_round: [gt_trend_1h]   # 2026-11-04 missfix：GT 1h 热度每轮刷新（+1 次 GT/轮），其余源照旧轮换
+  gt_calls_per_round: 1      # 2→1：减少与聪明钱采样争 GT 额度（429），其余用缓存
+  gt_cache_min: 60           # 40→60：热榜 GT 源只在轮末（聪明钱采样后）刷新，轮内只读缓存
+  gt_after_smart_sleep_s: 6
+  sources:
+    dex_boosts: true
+    gt_trending: ["1h", "6h", "24h"]
+    gt_pools_sort: ["h24_volume_usd_desc", "h24_tx_count_desc"]
+
+
+# 2026-11-04 Kyxos 批准（memeboss 转达）：流动性一律按该币全部池合计
+# DexScreener 同链 baseToken==该 CA 的所有 pair liquidity.usd 求和（缺失按 0，pairAddress 去重）；
+# 门槛/否决/展示（liq_min、Liq/MC、热榜 Liq/MC、RH、vol/liq、TG）全部用合计；价格/成交/MC 仍取主池。
+liquidity:
+  sum_all_pools: true       # false = 回退旧行为（只看主池）
+
+# 2026-11-04 Kyxos 批准：【突破重检】观察名单（零 Grok）。近 72h 被判不推（near_miss + 主扫/热榜 hardgate/tighten 否决）
+# → 1h 成交 > 24h 均值×3 且 现价 > 近 7 天横盘上沿（GT 4h OHLCV 最高价，排除当前 K）→ 安全硬门槛全过 → TG【突破重检】
+# Susie 只在 susie_webhook_url 非空时推（当前为空，不动）。同 CA 24h 最多推 1 次。
+breakout_recheck:
+  enabled: true
+  state_file: state/breakout_watch.json
+  watch_hours: 72
+  max_watch: 500
+  max_checks_per_round: 30   # 每轮最多复查 30 个（DS 单查 60s 缓存）
+  recheck_interval_s: 600    # 同 CA 至少隔 10 分钟再查
+  vol_mult: 3.0              # h1 成交 > h24/24 × 3
+  vol_1h_min: 0
+  dead_liq_min: 3000         # 死盘/归零剔除：合计 Liq < $3k 或 MC < $10k，或 DS 连续 3 次查不到
+  dead_mc_min: 10000
+  dead_miss_max: 3
+  range_days: 7
+  ohlcv_timeframe: hour
+  ohlcv_aggregate: 4         # 4h K
+  ceiling: high              # high=最高价 / close=最高收盘
+  min_candles: 6             # 已收 K 不足 6 根（~1 天）不判突破
+  ceiling_cache_s: 10800     # 上沿缓存 3h（存名单文件）
+  max_gt_per_round: 5        # 每轮最多 5 次 GT OHLCV（仍走 GT 25/min 全局令牌桶）
+  breakout_margin: 0.0
+  push_dedupe_hours: 24
+  max_pushes_per_round: 2
+  rc_score_max: 35
+  hardgate_skip_rules: []    # hardgate 五条全跑（安全否决不放宽）
+  sources:
+    near_miss: true
+    veto: true
+
+# 泛名黑名单（自我进化 2026-10-26）：爆火名/热榜/X热 跳过超泛 ticker，避免 $BTC/$TRUMP 假阳性
+generic_symbols:
+  - BTC
+  - ETH
+  - SOL
+  - BNB
+  - XRP
+  - DOGE
+  - ADA
+  - AVAX
+  - TRX
+  - USDC
+  - USDT
+  - USD1
+  - DAI
+  - WETH
+  - WSOL
+  - WBTC
+  - TRUMP
+  - MELANIA
+  - OPENAI
+  - CHATGPT
+  - GPT
+  - CLAUDE
+  - GEMINI
+  - AI
+  - MEME
+  - PEPE
+  - BONK
+  - WIF
+  - POPCAT
+  - FARTCOIN
+  - PUMP
+
+# 撞名拦截（2026-10-28 Kyxos「全部选项修改到位」）：主流币共用清单（x_heat.no_ca_cashtag_ignore 也引用它）。
+# 带 CA 的轨（激进/稳健/双轨/二段/热榜/爆火名/X热/RH）：ticker 或名称完全等于主流币/常见美股代码，或名称含知名协议/品牌 → 不推，【扫完】记「撞名跳过」。
+# 2026-11-04 72h：补美股代码（AMD 等 RH 假阳性）；RH 轨同步走 name_collision。
+# 2026-11-04 72h-b（Kyxos「全按这个改」）：再补 AMC/PLTR/GME/HOOD/MSTR + 明确政治人名（TRUMP 等）。普通英文人名不拦，RH 推送里只加警告行。
+# 2026-11-28 Kyxos：补体育联盟/赛事简称 NBA/NFL/UFC/FIFA/MLB/NHL（与 AMD/TSLA 同口径，ticker/名称完全匹配）。
+name_collision:
+  enabled: true
+  majors: &MAJORS [BTC, ETH, SOL, BNB, XRP, ADA, DOGE, TRX, TON, AVAX, LINK, DOT, LTC, BCH, ZEC, XMR, AKT, NEAR, APT, SUI, ARB, OP, ATOM, FIL, ICP, TAO, RNDR, RENDER, FET, INJ, SEI, TIA, HYPE, ENA, AAVE, UNI, PEPE, SHIB, USDT, USDC,
+                   XLM, HBAR, ETC, KAS, ONDO, WLD, JUP, RAY, PYTH, JTO, MKR, CRV, LDO, STX, IMX, MNT, CRO, OKB, LEO, BGB, ALGO, VET, EGLD, XTZ, GRT, QNT, MATIC, POL, WBTC, WETH, DAI, USDE, FDUSD, PYUSD, AMD, NVDA, TSLA, AAPL, META, GOOGL, MSFT, INTC, NFLX, COIN, AMZN, SPY, QQQ,
+                   AMC, PLTR, GME, HOOD, MSTR, TRUMP, MELANIA, BIDEN, KAMALA, HARRIS, OBAMA, VANCE, MAGA,
+                   NBA, NFL, UFC, FIFA, MLB, NHL]
+  major_names: [Bitcoin, Ethereum, Solana, Toncoin, Dogecoin, Ripple, Cardano, Tron, Avalanche, Chainlink, Polkadot, Litecoin, Zcash, Monero, Akash, Tether, Polygon, Aptos, Arbitrum, Optimism, Cosmos, Bittensor, Hyperliquid, Ethena, Aave, Uniswap, Jupiter, Raydium, Pyth, Jito]
+  brand_substr: [raydium, jupiter, pump.fun, pumpfun, pumpswap, binance, coinbase, phantom, metamask, uniswap, tether, circle]
+  brand_words: [pump, jup, bnb]   # 整词匹配（"Pump It" 拦，"Pumpkin" 不拦）
+
+# 收紧门槛（2026-10-28 Kyxos「全部选项修改到位」；团队 72h 评审建议里只取免费接口已有数据、零 Grok 的）。
+# 每条单独可关（enabled: false）；整个 tighten.enabled: false 回到旧行为。只会少推，不会多推。
+tighten:
+  enabled: true
+  chips:                    # 筹码预挡（RugCheck 剔池后持仓）— 2026-11-01 前移到全部轨
+    enabled: true
+    tracks: [激进, 稳健, 双轨, 二段, 热榜, 爆火名, X热]
+    single_max_pct: 5       # 单地址 >5% 不推
+    top10_max_pct: 25       # 前10合计 >25% 不推
+    reject_missing: true    # 拿不到持仓 → 不推（缺数据永不算过）
+  bundle:                   # 捆绑检测：剔池后第 6–20 大持有人 max/min < 1.8 → 不推
+    enabled: true
+    tracks: [激进, 稳健, 双轨, 二段, 热榜, 爆火名, X热]
+    rank_from: 6
+    rank_to: 20
+    max_min_ratio: 1.8
+    min_holders: 10         # 样本 <10 个不判
+  hotlist:
+    enabled: true
+    mc_min: 150000
+    liq_min: 30000          # Susie: Liq ≥$30k
+    liq_mc_min: 0.10        # Liq <10% MC → 硬拦
+    vol_liq_block: true     # 2026-11-01：1h 量池比 ≥15× 早硬否决（Susie）
+    vol_liq_max: 15
+    vol24_liq_prefer_max: 8 # Susie: 偏好 24h turnover ≤8×（仅记差一点，不硬拦）
+    ath:
+      enabled: false        # 免费接口（DexScreener/RugCheck）没有 ATH 数据 → 暂不判；有数据源后再开
+      drawdown_pct: 70
+      h1_max: -10
+  viral:                    # 爆火名
+    enabled: true
+    age_min_minutes: 30
+    holders_min: 800        # RugCheck totalHolders；拿不到 → 不推
+  xheat_no_ca:              # X热 无 CA 叙事帖
+    enabled: true
+    mode: accounts          # accounts = 2h 内 ≥3 个独立账号提同一 ticker 且不只 KOL；block = 一律不推只记日志
+    window_h: 2
+    min_accounts: 3
+    require_non_kol: true
+
+# 差一点影子日志（2026-11-01 evolve72h）：只记哪道门差一点、差多少；不推送、不降门槛
+near_miss:
+  enabled: true
+  slack: 0.15                   # 相对阈值 15% 内算「差一点」
+  state_file: state/near_miss.jsonl
+
+# Solana：RugCheck 缺失后的兜底要求（Susie）；缺数据永不算过
+rugcheck_fallback:
+  enabled: true
+  lp_locked_min: 90
+  insiders_max: 0
+
+# 同名冷却 + 仿盘簇（自我进化 2026-10-26）
+symbol_cooldown:
+  enabled: true
+  hours: 6                  # 同 symbol N 小时内优先只推 1 个最高分/最早 mint（normalize 去空格符号，跨链轨共用）
+  clone_window_hours: 24    # 近 24h 同名/近名多 mint → 仿盘簇
+  clone_min_mints: 2
+  clone_xheat_block: true   # 仿盘簇不进【X热】
+  state_file: symbol_cooldown.json
+
+# 硬门槛（一票否决）：零成本、不调 AI；数据来自已拉的 RugCheck 完整报告 + DexScreener。
+# 作用于 激进/稳健/双轨 主轨与【二段】；【爆火名】只跑 liq_mc/vol_liq（不额外请求）+ viral_rules（对最终候选拉一次 RugCheck）。
+# 社媒真实度（X 粉/注册天数/喊单比例/TG 人数）由 Susie/memeboss 人工核验，脚本不做。
+hardgate:
+  enabled: true
+  on_missing: reject        # 2026-11-01 evolve72h: flag→reject（缺数据永不算过）
+  exclude_owners: []        # 额外视为池子/程序的 owner 地址（池子/LP/锁仓/销毁已按 RugCheck markets+knownAccounts 自动剔除）
+  uniform:                  # LEONIDA 型整齐分仓：池外第2–20名（池外前19个）持仓变异系数 CV=std/mean
+    enabled: true
+    rank_from: 2
+    rank_to: 20
+    min_pct: 0.1            # 只统计 ≥0.1% 的地址（LEONIDA 每个约 0.28%，用 0.3% 会漏掉）
+    min_holders: 10         # 至少 10 个合格地址才判，防止死盘/灰尘尾巴误杀
+    cv_max: 0.15            # CV < 0.15 → 否决（30 个已推币实测 CV 最低 0.41）
+  insiders:
+    enabled: true
+    max: 0                  # RugCheck graphInsidersDetected > max → 否决
+  concentration:
+    enabled: true
+    top10_max_pct: 24       # 池外前10合计 ≥ 24% → 否决（Susie 贴线）
+    single_max_pct: 5       # 池外任一地址 > 5% → 否决
+  liq_mc:
+    enabled: true
+    min_ratio: 0.10         # 主池 Liq < MC×10% → 否决
+  vol_liq:
+    enabled: true
+    mode: veto              # 原规格硬否决：1h 成交 > 主池 Liq×15 → 否决（不因热度放宽）
+    max_ratio: 15
+  # 五条规则一律 mode=veto（整齐分仓/关联地址/筹码集中/池浅/量池比）
+  viral_rules: [insiders]   # 爆火名最终候选额外跑；liq_mc+vol_liq 在筛阶段硬拦
+
+# X/社媒热度旁路（独立轨【X热】）：零付费 AI。Dex Boost/资料 + 关键词搜币 + agent 写入的 KOL 收件箱。
+# 不覆盖 hardgate 否决；有 CA 时可 POST Susie 做讨论度/阅读量/质量二筛。
+# KOL 时间线无法在 Python 里直接调 X MCP → 由 Grok Bot 定期 search_posts_all 写入 x_heat_inbox/*.json
+x_heat:
+  enabled: true
+  interval_seconds: 300
+  push_tg: true             # Kyxos 要求 TG 实时热度
+  push_susie_on_ca: true    # 仅当匹配到 Solana CA 时 POST Susie
+  max_alerts_per_round: 2
+  dedupe_hours: 12
+  min_heat_score: 55
+  min_heat_kol: 40              # KOL 收件箱优先：门槛更低
+  min_heat_dex_boost: 200       # 付费 boost 高门槛（自我进化降噪）
+  min_heat_dex_profile: 150
+  max_paid_alerts_per_round: 1  # 【付费曝光】单独配额，不标真【X热】
+  prefer_kol_inbox: true
+  run_hardgate: true            # X热推送前跑硬门槛（零 Grok；关联>0/量池比/前10/分仓）
+  hardgate_rules: [uniform, insiders, concentration, liq_mc, vol_liq]
+  # 2026-11-01 evolve72h：CA 作者门槛（Susie）— 2h 内独立作者提 CA
+  author_gate:
+    enabled: true
+    window_h: 2
+    min_authors: 8              # 2026-11-16：keyword/dex 等顶层 15→8（成熟作者仍 10，未另改）
+    min_aged_authors: 10        # 剔除账号年龄 <30 天后再 ≥10；年龄未知保留不计年轻
+    min_account_age_days: 30
+    # 2026-11-16 72h Kyxos：kol_inbox 5/10 → 3/5；keyword/dex 作者数 15→8。合格作者口径未改。
+    per_source:
+      kol_inbox:
+        min_authors: 3
+        min_aged_authors: 5
+  min_heat_no_ca: 220       # 无 CA 的纯叙事帖，热度极高才提醒
+  # 72h评审 2026-10-28：无 CA 的 X热 2/2 都是非 meme 大币(AKT/ZEC)，这些 cashtag 不再走无 CA 叙事提醒
+  no_ca_cashtag_ignore: *MAJORS   # 2026-10-28：改为引用共用主流币清单 name_collision.majors
+  max_keyword_queries_per_round: 6
+  keyword_min_vol_1h: 25000
+  inbox_max_age_hours: 18
+  # AI/商单喊单套话（来源：@mk66623 等圈内吐槽）——命中≥阈值则丢弃 inbox 帖，避免推软广
+  ai_shill_filter:
+    enabled: true
+    min_hits: 2          # ≥2 条套话直接丢弃；=1 条热度×downweight
+    downweight: 0.2
+    phrases:
+      - 我最近
+      - 我一直在关注
+      - 值得注意的是
+      - 不仅仅仅是
+      - 深入了解后发现
+      - 比较适合重点讲的是
+      - 最有意思的地方是
+      - 这件事最该关注的地方
+      - 我更在意的是
+      - 玩法并不复杂
+      - 我会把这个项目放进观察列表
+      - 不要急着喊
+      - 这条线我盯了很久
+      - 空讲概念
+      - 最实在
+      - 说白了
+      - 简单来说
+  # Surf AI 低信用 KOL 黑名单（2026-10-24）：喊多无仓/not_profitable/suspected_bot
+  # inbox 作者命中 → mode=exclude 丢弃帖（并行 ai_shill_filter）；mode=mult 则热度×heat_mult
+  kol_blocklist:
+    enabled: true
+    mode: exclude          # exclude | mult
+    heat_mult: 0.05        # 仅 mode=mult 时生效
+    handles:
+    - 0xzhaozhao
+    - 2lambro
+    - 696_eth
+    - CaptainNFA
+    - CookerFlips
+    - CryptoAJ_eth
+    - CryptoKaleo
+    - Humanevolvd
+    - Kaffchad
+    - alpinestar17
+    - bloomstarbms
+    - bluntcap
+    - candydao_leaf
+    - crypto_bull
+    - cryptrus
+    - dippy_eth
+    - dougie2xx
+    - drallio
+    - neodot
+    - qianbaidueth
+    - snype100x
+    - theunipcs
+    - yenperps
+
+  sources:
+    dex_boosts: true
+    dex_profiles: true
+    dex_keyword_search: true
+    coingecko_trending: true
+    agent_inbox: true
+  match:
+    require_solana: true
+    min_liq_usd: 15000
+    min_vol_1h: 5000
+    max_mc_usd: 8000000     # 热度轨跳过蓝筹/官方大盘（如官方 PUMP）
+  # 已用 X get_users_by_usernames 核实；未核实的不写
+  kol_handles:
+    - 0xSunNFT
+    - 0xcryptowizard
+    - aa_AFeng
+    - blknoiz06          # Ansem
+    - traderpow
+    - Cupseyy
+    - Cented7
+    - orangie
+    - MustStopMurad
+    - SolanaFloor
+    - a1lon9             # pumpfun co-founder
+    - SolportTom
+    - gmgnai
+    - HsakaTrades
+    - zhusu
+    # ---- 2026-10-22 扩充：kolscan.io 盈利榜（日/周/月，SOL 实现利润）+ 中文 meme KOL；均经 X get_users_by_usernames 核实、30 天内活跃 ----
+    # fill 例程请按 ~15 个一组拆 from: 查询（见 scripts/x_heat_inbox_README.md / scripts/kol_query_batches.py）
+    - slingoorio         # kolscan 日榜#1 +3404SOL / 周榜#1 +7090SOL / 月榜#1 +6957SOL · 111147粉
+    - notdecu            # kolscan 日榜#12 +48SOL / 周榜#3 +385SOL / 月榜#2 +2530SOL · 100293粉
+    - Walta61            # kolscan 日榜#3 +209SOL / 周榜#2 +676SOL / 月榜#18 +572SOL · 3251粉
+    - 0GAntD             # kolscan 周榜#17 +160SOL / 月榜#3 +2405SOL · 36808粉
+    - bandeez            # kolscan 日榜#4 +127SOL / 周榜#31 +83SOL / 月榜#21 +522SOL · 21596粉
+    - trunoest           # kolscan 日榜#28 +17SOL / 周榜#4 +360SOL / 月榜#4 +2026SOL · 20399粉
+    - Limfork            # kolscan 周榜#35 +72SOL / 月榜#5 +1032SOL · 21118粉
+    - johnsoncooks101    # kolscan 日榜#5 +107SOL / 周榜#6 +290SOL / 月榜#14 +666SOL · 6129粉
+    - Chairman_DN        # kolscan 日榜#6 +77SOL · 68037粉
+    - Megga              # kolscan 日榜#7 +73SOL / 月榜#34 +355SOL · 569467粉
+    - fnmilito           # kolscan 日榜#22 +23SOL / 周榜#14 +186SOL / 月榜#7 +969SOL · 9511粉
+    - radiancebrr        # kolscan 日榜#8 +60SOL / 周榜#8 +254SOL / 月榜#29 +406SOL · 12120粉
+    - sh4vwty            # kolscan 日榜#23 +22SOL / 周榜#16 +165SOL / 月榜#8 +949SOL · 5131粉
+    - Schoen_xyz         # kolscan 日榜#14 +43SOL / 周榜#9 +251SOL / 月榜#39 +256SOL · 20714粉
+    - xWugi_wara         # kolscan 日榜#9 +52SOL / 周榜#12 +188SOL / 月榜#9 +766SOL · 6110粉
+    - IcedKnife          # kolscan 日榜#10 +51SOL · 366390粉
+    - bigbagsbobby       # kolscan 日榜#29 +16SOL / 周榜#10 +243SOL / 月榜#41 +240SOL · 12078粉
+    - Eustazzeus         # kolscan 周榜#28 +90SOL / 月榜#10 +754SOL · 4473粉
+    - cryptokillua99     # kolscan 日榜#11 +50SOL / 月榜#35 +302SOL · 37103粉
+    - imsheepsol         # kolscan 月榜#11 +747SOL · 15845粉
+    - beaverd            # kolscan 日榜#13 +47SOL · 109818粉
+    - kadenox            # kolscan 日榜#15 +42SOL / 周榜#18 +155SOL / 月榜#13 +680SOL · 13429粉
+    - DustNukes          # kolscan 周榜#13 +187SOL / 月榜#49 +157SOL · 4807粉
+    - SmokezXBT          # kolscan 周榜#15 +174SOL · 67064粉
+    - ArtCryptoz         # kolscan 日榜#42 +10SOL / 周榜#19 +124SOL / 月榜#15 +659SOL · 10424粉
+    - nyhrox             # kolscan 周榜#47 +36SOL / 月榜#16 +628SOL · 309315粉
+    - gr3gor14n          # kolscan 日榜#17 +38SOL / 周榜#21 +108SOL · 55692粉
+    - mambatrades_       # kolscan 周榜#20 +115SOL / 月榜#17 +608SOL · 5987粉
+    - daumenxyz          # kolscan 日榜#40 +11SOL / 周榜#32 +75SOL / 月榜#19 +568SOL · 132580粉
+    - vibed333           # kolscan 日榜#19 +31SOL · 41818粉
+    - appiesol_          # kolscan 日榜#20 +31SOL · 10907粉
+    - Korean_bags        # kolscan 日榜#35 +12SOL / 周榜#33 +73SOL / 月榜#20 +559SOL · 5859粉
+    - CookDoc1993        # kolscan 周榜#23 +99SOL / 月榜#36 +279SOL · 5280粉
+    - Latuche95          # kolscan 日榜#33 +14SOL / 周榜#42 +47SOL / 月榜#24 +453SOL · 34372粉
+    - ZefWasHere         # kolscan 周榜#24 +98SOL / 月榜#30 +385SOL · 3766粉
+    - ColerCooks         # kolscan 日榜#31 +14SOL / 周榜#38 +62SOL / 月榜#25 +422SOL · 8903粉
+    - Putrickk           # kolscan 周榜#26 +93SOL / 月榜#31 +368SOL · 58425粉
+    - Kevsznx            # kolscan 日榜#26 +20SOL / 周榜#40 +57SOL · 19904粉
+    - CryptoRilsio       # kolscan 月榜#26 +421SOL · 11961粉
+    - xandereef          # kolscan 日榜#27 +20SOL · 21121粉
+    - peacefuldestroy    # kolscan 月榜#28 +414SOL · 4087粉
+    - SolanaDali         # kolscan 日榜#41 +11SOL / 周榜#29 +85SOL · 27759粉
+    - OrangeSBS          # kolscan 日榜#32 +14SOL · 45448粉
+    - YamiPNL            # kolscan 周榜#44 +45SOL / 月榜#33 +357SOL · 15557粉
+    - domyxbt            # kolscan 周榜#34 +72SOL · 11641粉
+    - goatedondsticks    # kolscan 日榜#34 +12SOL · 3341粉
+    - OnlyLJC            # kolscan 周榜#36 +67SOL · 59531粉
+    - kyzenill           # kolscan 日榜#36 +12SOL · 2908粉
+    - KayTheDoc          # kolscan 月榜#38 +260SOL · 38963粉
+    - pikalosi           # kolscan 周榜#39 +59SOL / 月榜#44 +174SOL · 5011粉
+    - 0xleyko            # kolscan 日榜#39 +11SOL · 2405粉
+    - dovvvv7            # kolscan 月榜#40 +247SOL · 3462粉
+    - thekryptoking_     # kolscan 周榜#41 +51SOL · 1322粉
+    - ratwizardx         # kolscan 周榜#43 +47SOL · 47771粉
+    - G_free9            # kolscan 月榜#43 +205SOL · 6970粉
+    - zukiweb3           # kolscan 日榜#44 +9SOL · 9412粉
+    - LeckSol            # kolscan 日榜#45 +9SOL · 21798粉
+    - CoCoCookerr        # kolscan 月榜#45 +166SOL · 7983粉
+    - Advyth             # kolscan 日榜#50 +5SOL / 周榜#46 +44SOL · 29835粉
+    - Toxic_weast        # kolscan 周榜#48 +33SOL / 月榜#46 +164SOL · 5518粉
+    - TrenchDame         # kolscan 日榜#46 +7SOL · 2061粉
+    - freakyfawi         # kolscan 日榜#47 +7SOL · 22067粉
+    - Loopierr           # kolscan 日榜#48 +6SOL · 36883粉
+    - hoodscall          # kolscan 月榜#48 +157SOL · 1750粉
+    - finnbags           # kolscan 日榜#49 +6SOL / 周榜#50 +26SOL · 114822粉
+    - CrayohlaEU         # kolscan 周榜#49 +27SOL · 4466粉
+    - tdmilky            # kolscan 月榜#50 +151SOL · 8388粉
+    - wolfyxbt           # 中文链上/meme KOL（无公开 PnL 榜） · 863725粉
+    - Bitwux             # 中文链上/meme KOL（无公开 PnL 榜） · 388195粉
+    - hexiecs            # 中文链上/meme KOL（无公开 PnL 榜） · 97797粉
+    - Michael_Liu93      # 中文链上/meme KOL（无公开 PnL 榜） · 88094粉
+    - 0xNing0x           # 中文链上/meme KOL（无公开 PnL 榜） · 29802粉
+  keyword_queries:
+    - pumpfun
+    - solana meme
+    - "CVE"
+    - PHP-UP
+    - GTA
+    - kimchi
+
+# ---------------------------------------------------------------------------
+# 2026-10-27 额度/外呼优化（callmeter.py）。零 Grok；全部可回滚：enabled:false 即恢复旧行为。
+# 平台周额度（Grok Bot agent 轮次）不在这里——本段只管 scanner/x_heat 的第三方免费 API 外呼。
+quota:
+  enabled: true
+  usage_log: true                 # usage_log/calls-YYYYMMDD.jsonl（每次外呼）+ rounds-YYYYMMDD.jsonl（每轮汇总）
+  usage_log_dir: usage_log
+  usage_log_keep_days: 7         # 实测 ~25MB/天（两进程合计），保留 7 天 ≈ 175MB
+  ds_batch_enrich: false          # DexScreener /tokens/v1 批量合并：实测 90 个新币里 8–10 个选到的 pair 和单查不同
+                                  # （批量只给 1 个 pair，常是流动性 0 的 meteoradbc 曲线池）→ 会漏推，默认关闭；
+                                  # DexScreener 不是瓶颈（~88 次/5min，远低于其 300/min 限额），不值得为此牺牲准确度
+  ds_batch_size: 30
+  x_heat_round_timeout_s: 240     # x_heat 单轮 wall-clock 上限；与 scanner round_timeout 对齐 ~4min
+  cache:
+    enabled: true
+    max_entries: 4000
+    ttl_s:                        # 秒；0 = 不缓存。轮间隔 300s，所以 ≤120s 的 TTL 只做“同轮/同进程去重”，不会跨轮变旧
+      ds_lists: 120               # boosts/profiles 榜单：同轮被 collect_mints + 热榜 + 轮末刷新重复拉 3 次 → 1 次
+      ds_token: YOUR_DEXSCREENER_TOKEN
+      ds_batch: 60
+      ds_search: 120
+      cg_trending: 600            # CoinGecko trending 变化慢
+      rugcheck: 600               # 2026-11-01 evolve72h: 60→600s(~10min) 缓存；缺数据仍不算过
+      gt_new: 300                 # 2026-11-01 evolve72h: GT 缓存 ~5min
+      gt_trend: 300
+      gt_pools: 300
+      gt_trades: 300              # 与聪明钱 trades_cache_s 叠加；仍只在过 Dex 门后调用
+      rpc: 0
+      goplus_security: 60           # 同轮去重；跨轮重拉
+      rpc_immutable: 3600         # 仅缓存「mint/freeze 都已放弃（链上不可逆）+ 无转账税 + 只有元数据扩展」的 SPL/Token-2022；其他扩展每轮重查
+  negative_cache:                 # 只缓存“否决”结果 → 只会少推、不会多推
+    hard_reject_ttl_s: 0       # 权限未放弃 / rugged：30 分钟内不再重复打 RPC+RugCheck
+    critical_ttl_s: 0           # RugCheck critical 风险：15 分钟（3 轮）后再复查
+    # 2026-11-04 missfix（Kyxos 批准）：硬门槛/新门槛/窗口/预筛没过的 CA 30 分钟内不再占名额（年龄太小的不缓存；
+    # GT 1h/5m 热度源里的照查）。只影响「谁占名额」，门槛数值一个没动。0=关
+    # 2026-11-15：prefilter:vol_low 不进软负缓存（成交会快速恢复；读时也忽略旧 vol_low 条目）。
+    # mc_low/liq_low/name_collision/硬门槛仍按 30min 缓存，避免占满每轮名额。
+    soft_reject_ttl_s: 1800
+    # hardgate（关联地址/分仓/筹码）否决未做负缓存：最近 60 轮 528 次复评只有 100 个不同 CA，
+    # 缓存能再省 ~80% RugCheck，但会推迟“好转后再推”，需 Kyxos 拍板后再开
+  breaker:
+    enabled: true
+    fail_threshold: 5             # 同一 service 连续 5 次 429/5xx/超时 → 熔断
+    cooldown_s: 300               # 暂停 5 分钟后放 1 次探测
+    exempt: [telegram]            # TG 不熔断（send_telegram 自带 3 次有限重试）
+  round_caps:                     # 每进程每轮(5min)真实请求上限，按官方免费限额设置（2026-10-27 Kyxos：按免费限额最大程度跑）
+                                  # scanner 与 x_heat 同一 IP、各自计数 → 两进程共用的服务按 5min 限额的一半/进程，合计不超限
+    dexscreener: 700              # tokens/search/pairs 300/min → 1500/5min；每进程 700，合计 1400
+    ds_lists: 140                 # boosts/profiles 60/min → 300/5min；每进程 140，合计 280
+    geckoterminal: 60             # 2026-11-01：配合 25/min 令牌桶；每进程 60/5min（scanner 主用）
+    rugcheck: 440                 # 免费层 3 req/s → 900/5min；每进程 440，合计 880
+    solana_rpc: 1150              # 公共 RPC 单方法 40/10s → 1200/5min（仅 scanner 用 getAccountInfo）
+    coingecko: 45                 # 公共 API ~10/min（浮动）→ 50/5min（仅 x_heat 用）
+    susie_webhook: https://example.com/your-webhook
+    goplus: 200                   # 免费层较宽；每轮仅 1 次
+    robinhood_rpc: 400            # 公共 RPC；每轮 2 次 balanceOf
+    meme_webhook: 20              # 可选 routine webhook；空 URL 时不打
+  daily_caps: {}                  # 例：{coingecko: 300}；默认不设
+  essential_endpoints: [tg_send]  # 不受预算/熔断/deadline 限制
+  rate_limits:                    # 2026-10-28 跨进程令牌桶（state/rl_<svc>.json + flock），scanner/x_heat 共用
+    geckoterminal:
+      enabled: true
+      per_min: 25                 # 2026-11-01 evolve72h 批准：全局令牌桶 ~25/min；429 仍共享冷却护栏
+      burst: 3
+      max_wait_s: 20              # 等令牌/冷却最多 20s（且不越过单轮 deadline），等不起就跳过本次
+      base_cooldown_s: 2          # 429：冷却 max(Retry-After, 2s×2^(n-1)) → 2/4/8…，上限 60s
+      max_cooldown_s: 60
+      max_retries: 3              # 单次请求最多再试 3 次（2/4/8 + jitter）
+      retry_backoff_s: [2, 4, 8]
+      retry_jitter_s: 0.5
+
+# ---------------------------------------------------------------------------
+# 2026-10-29 【RH】Robinhood 链扫轨（并入主扫 → TG；标签【RH】；默认不推 Susie）
+# Solana 专用：RugCheck / Solana RPC 权限 / 聪明钱硬门槛 → 对本轨跳过
+rh:
+  enabled: true
+  chain: robinhood
+  chain_id: 4663
+  goplus_chain_id: 4663
+  use_gt: true                 # GeckoTerminal new+trending（各 1 页）；关则只吃 DexScreener profiles/boosts
+  use_goplus: true             # 免费安全近似（替代 RugCheck）
+  # 2026-11-01 evolve72h：GoPlus 未收录 → 排队复查 → 仍缺则 RH RPC 自检（通过才推，标签【GoPlus未收录·RPC自检】）
+  goplus_defer:
+    enabled: true
+    recheck_minutes: 12         # ~10–15min 后再查
+    max_tries: 3
+  rpc_self_check:
+    enabled: true
+    rpc: "https://rpc.mainnet.chain.robinhood.com"
+    holder_lookback_blocks: 8000
+    top_holders: 20
+    min_holders: 3              # Transfer 日志样本下限；持仓不可得 → 一律不推
+  require_goplus_or_rpc: true   # 缺 GoPlus 且 RPC 自检未过 → 不推（永不把缺失当通过）
+  block_honeypot: true
+  block_blacklist: true
+  block_risky_flags: true
+  block_goplus_flags: [owner_change_balance, can_take_back_ownership]
+  push_susie: false            # 保持空 webhook；即使 Susie 恢复也不默认推 RH
+  max_candidates_per_round: 20
+  max_pushes_per_round: 1      # 2026-10-30 收紧：每轮最多 1 条，降乱推
+  # --- 2026-10-30 RH 质量收紧2（bak-rh-tighten2-20261030；memeboss 复核）；只动 RH ---
+  age_hours_min: 1.0           # 0.5→1.0h，挡刚发盘
+  age_hours_max: 48            # 7d→2d，RH meme 衰减快
+  mc_min: 100000               # 80k→100k（暂不 150k，先观察误杀）
+  mc_max: 5000000              # 8M→5M，过大盘噪声
+  liq_min: 25000               # 10k→25k（对齐 Solana 激进 liq 量级）
+  vol_1h_min: 30000            # 15k→30k
+  buys_sells_min: 0.9
+  buys_sells_max: 5.0          # 8→5，挡极端单边刷量
+  liq_mc_min_ratio: 0.10       # 5%→10%（对齐 hardgate liq_mc）
+  vol1h_liq_max: 10            # 12→10
+  holders_min: 50              # GoPlus 有 holder_count 时生效；拿不到不拦
+  symbol_cooldown_hours: 72    # 2026-11-01 72h评审：6→72h（GTAVI 两个 CA 隔 9.4h 重复推）；同 symbol 72h 内 RH 只推 1 个 CA
+  block_cjk_symbol: true       # symbol 含 CJK → 硬拦（如 小小徐）
+  block_chinese_person_name: true  # name 像纯中文人名且无正常英文 ticker → 硬拦
+  person_name_warn:            # 2026-11-04 72h-b：英文人名叙事不硬拦，只在推送里加 ⚠️ 警告行
+    enabled: true
+  block_honeypot_same_creator_min: 1  # GoPlus honeypot_with_same_creator ≥ 此值 → 直接否决
+  # 2026-11-05 rhlplock（Kyxos 批准，起因 $MOSQUE）：LP 未锁硬拦；GoPlus lp_holders + RPC ownerOf/getCode
+  lp_lock_gate:
+    enabled: true
+    min_locked_ratio: 0.9       # 跨池加权锁定比例 < 90% → 不推；查询失败/未核实 → 不推并记 near_miss reason=lp_unverified（2026-11-11 Kyxos：「锁仓差不多就不要给我推」）
+    rpc: "https://rpc.mainnet.chain.robinhood.com"
+    position_managers:
+      - "0x58daec3116aae6d93017baaea7749052e8a04fa7"  # Uniswap v4 PositionManager
+      - "0x73991a25c818bf1f1128deaab1492d45638de0d3"  # Uniswap v3 NonfungiblePositionManager
+    locker_addresses: []        # 已知锁仓合约（小写）；空 = 仅 is_locked=1 / 销毁地址算锁
+  ignore_addresses:
+    - "0x0bd7d308f8e1639fab988df18a8011f41eacad73"  # WETH
+    - "0x5fc5360d0400a0fd4f2af552add042d716f1d168"  # USDG
+    - "0x0000000000000000000000000000000000000000"  # ETH native
+
+# ---------------------------------------------------------------------------
+# 2026-10-28 【MEME盯盘】Kyxos RH-chain $MEME 仓位（memeboss 方案；零 Grok；不自动卖）
+meme_watch:
+  enabled: false   # 2026-10-28 Kyxos: 长期持有，关掉 MEME盯盘
+  # coco 填入 routine webhook URL 后，触发时 POST outbox JSON；空=不转发
+  webhook_url: https://example.com/your-webhook
+  webhook_secret: YOUR_WEBHOOK_SECRET
+  webhook_timeout_s: 8
+  ca: "0x385F4f8ae47651ce5F58F5265395a669f8281e18"
+  chain: robinhood
+  chain_id: 4663
+  goplus_chain_id: 4663
+  decimals: 18
+  supply: 1000000000
+  rpc: "https://rpc.mainnet.chain.robinhood.com"
+  # 鲸鱼：GoPlus top holders 解析自短写 0x0c17… / 0xc740…（均为 is_contract=1）
+  whale_primary: "0x0c175C6a0065EE05F871A68783D2dE432a1e6Cbe"
+  whale_addresses:
+    - "0x0c175C6a0065EE05F871A68783D2dE432a1e6Cbe"   # ~3.1% 供应
+    - "0xC740974F5A920e82C9bC3028d70824cE1F0061a9"   # ~1.6% 供应
+  # AMC/MEME 主池（DexScreener robinhood）：pair 0x27ccf0a6… 流动性最大（~$1.1M），base=AMC quote=MEME
+  # MEME 定价优先取 MEME/USDG 最大流动性池（非 AMC 池，AMC 池 priceUsd 是 AMC 价）
+  seed_peak_mc: 8100000
+  seed_peak_price: 0.0081
+  hard_sl_mc: 5500000
+  amc_liq_min: 700000
+  trailing_drawdown: 0.25
+  whale_net_sell_tokens: 1000000
+  whale_24h_sell_pct_supply: 0.02
+  tp_mc_levels: [12000000, 18000000, 20000000, 25000000]
+  cooldown_minutes: 30
+  # GoPlus transfer_pausable=1 对本币是基线（具备暂停能力≠已暂停）；默认不按能力本身告警，只盯翻转/其他异常
+  alert_transfer_pausable_capability: false
+  earnings_window:
+    enabled: true
+    start_bj: "2026-10-28 04:30"
+    end_bj: "2026-10-28 06:30"
+    drop_pct_30m: 0.20
+    # 新闻半段：无免费、无需 AI 的可靠源，已跳过（仅价格跌幅）
+  position:
+    tokens: 263353
+    cost_usd: 1497
+    avg_price: 0.0056266
+
+
+# ---------------------------------------------------------------------------
+# 2026-11-03 【同名他链】预警推送时核对同 ticker 在其他链是否在跑（Kyxos）
+# DexScreener search；市值/流动性过低的 twin 不展示；失败静默跳过（预警照发）。
+# 与 name_collision（主流币撞名拦截）/ symbol_cooldown（同链同名冷却）不同。
+same_name_peers:
+  enabled: true
+  min_mc_usd: 50000            # twin MC 门槛（低于不展示；对齐热榜量级直觉，宁可少报）
+  min_liq_usd: 10000           # twin Liq 门槛
+  max_peers: 5
+  exclude_same_mint: true
+  exclude_same_chain: true     # 不把本预警所在链再列一遍
+  chains: [solana, base, ethereum, bsc, arbitrum, robinhood]
+  cache_ttl_s: 600             # symbol→peers 进程内缓存；另有 quota.cache.ds_search TTL
+  max_lookups_per_round: 8     # 每轮最多新查几次 DS search（缓存命中不计）
+  min_symbol_len: 2
+  header: "⚠️ 同名他链"
+
+# ---------------------------------------------------------------------------
+# 2026-11-03 【聪明钱】白名单钱包买入轨（Kyxos 拍板、memeboss 供名单；零 AI / 零 GMGN / 只用免费公共 RPC）
+# 独立进程 scan-bot-walletwatch.service（MemoryMax 200M）；scanner 只读 stats_path，每轮一行进运维面板。
+# 白名单钱包买入新币 → 只推 Telegram【聪明钱】（mint=CA, kind=alert，不进运维面板）；永不推 Susie。
+# 链枚举小写唯一：solana | base | rh（RH 与 Base 都是 0x，只靠 chain 区分，永不标 eth）。
+# 首次运行只设游标到最新，不推历史。与 smart:（加分打标、不触发推送）不同。
+wallet_watch:
+  enabled: false                     # 2026-11-04 Kyxos 叫停聪明钱
+  whitelist_path: state/smart_whitelist.json
+  seen_path: state/wallet_watch_state.json     # 游标 / 去重 / 多钱包窗口
+  stats_path: state/wallet_watch_stats.json
+  heartbeat_path: wallet_watch_heartbeat
+  solana_interval_s: 60              # 每钱包 getSignaturesForAddress 间隔
+  evm_interval_s: 15                 # Base/RH eth_getLogs 间隔（无钱包 → 零调用）
+  rpc_min_interval_s: 1.2            # ≤0.83 次/秒；实测公共 Solana getTransaction ~2 次/秒就 429（Retry-After 10s）
+  rpc_max_retries: 4                 # 429/5xx 指数退避（读 Retry-After）
+  max_sigs_per_wallet: 25
+  max_tx_per_wallet: 12              # 每钱包每轮最多 getTransaction（只取最新）
+  max_tx_version: 1                  # 链上已出现 v1 交易；RPC 提示更高版本时自动上调
+  evm_max_block_range: 1500
+  evm_max_catchup_blocks: 3000
+  min_sol_spent: 0.01                # 花 SOL ≥ 此值才算买入
+  min_stable_spent: 1.0              # 或花 USDC/USDT ≥ 此值
+  dedupe_hours: 720                  # 同链同 CA 30 天不重推
+  multi_wallet_min_whitelist: 5      # 名单 ≥5 → 需多钱包共振
+  multi_wallet_min_buyers: 2         # 窗口内 ≥2 个不同白名单钱包买同一币
+  multi_wallet_window_h: 6
+  max_pushes_per_hour: 20
+  same_name_peers: true              # 推送时附同链同名盘（DexScreener 免费搜索 1 次）
+  push_susie: false                  # 永不推 Susie
+  solana_rpc: ""                     # 空 → 顶层 solana_rpc（公共 mainnet-beta）
+  base_rpc: "https://base-rpc.publicnode.com"
+  rh_rpc: "https://rpc.mainnet.chain.robinhood.com"
+  majors:                            # 追加排除（内置已含 SOL/wSOL/USDC/USDT/LST/WBTC/cbBTC/WETH/USDbC/DAI/USDG 等）
+    solana: []
+    base: []
+    rh: []
+  # 自动从 smart_wallets.json 筛候选 → state/smart_whitelist.auto.json（默认不进生产白名单）
+  auto_refresh_hours: 12
+  auto_path: state/smart_whitelist.auto.json
+  auto_min_hits: 3
+  auto_min_score: 3.0
+  auto_max_candidates: 50
+  auto_prefer_clusters: true
+  auto_promote_enabled: false          # 开了才会把新地址追加进 whitelist_path；默认关，只刷新候选
+  tg_commands: true                    # /status /wallets /watch /unwatch（仅配置的 chat_id）
+  tg_poll_s: 4
+
+# 2026-11-04 missfix（Kyxos 批准）：候选追踪日志 state/candidate_trace.jsonl（每轮每候选一行，保留 72h）
+# 查询：scanbot trace <CA>
+candidate_trace:
+  enabled: true
+  keep_hours: 72
+  prune_every_rounds: 12
+
+# 2026-11-04 missfix（Kyxos 批准）：每日漏扫报告（零 AI；systemd timer 北京时间 22:30）
+# 基准 = GT solana trending 24h(p1,p2) + 6h + 24h 成交额榜(p1,p2)，约 5 次 GT；24h 涨 ≥5x 且 MC ≥ $50万 且我们没推 → 列原因
+miss_report:
+  enabled: true
+  min_mult: 5.0
+  mc_min: 500000
+  liq_min: 20000           # 基准池 Liq < $2万 视为假池/刷量池，不列
+  max_items: 15
+  out_dir: state/miss_report
+
+# Muse/Lux 只读落盘：扫链新标的追加写入，不改 Telegram 推送。无密钥。
+# 目录可用环境变量 LUX_FEED_DIR 覆盖；LUX_FEED_ENABLED=0 可关。
+lux_feed:
+  enabled: true
+  dir: /var/lib/scan-bot/lux-results
